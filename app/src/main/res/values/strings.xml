@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">منفّذ الأوامر</string>
+    <string name="acc_desc">يسمح للتطبيق بتنفيذ الأوامر التي تكتبها: ضغط، سحب، كتابة، فتح تطبيقات.</string>
+</resources>
