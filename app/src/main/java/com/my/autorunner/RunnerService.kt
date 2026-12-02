@@ -123,6 +123,15 @@ class RunnerService : Service() {
                 val pin = securePrefs(this).getString("pin", "") ?: ""
                 for (d in pin) { svc?.clickText(d.toString()); Thread.sleep(250) }
             }
+            "termux" -> {
+                val t = Intent("com.termux.RUN_COMMAND")
+                t.setClassName("com.termux", "com.termux.app.RunCommandService")
+                t.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
+                t.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", arg + " > ~/last.log 2>&1"))
+                t.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+                t.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+                startForegroundService(t)
+            }
             else -> toast("أمر غير معروف: $cmd")
         }
     }
