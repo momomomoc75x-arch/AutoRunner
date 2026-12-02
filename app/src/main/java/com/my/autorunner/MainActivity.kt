@@ -41,6 +41,13 @@ class MainActivity : Activity() {
             setText(sp.getString("script", "toast مرحبا\nvibrate 300\nwait 2\ntorch on\nwait 2\ntorch off"))
         }
         root.addView(script, LinearLayout.LayoutParams(-1, 0, 1f))
+        val talk = EditText(this).apply { hint = "قول اللي عايزه بالعربي، مثلاً: افتح واتساب ثم استنى 3 ثواني" }
+        root.addView(talk)
+        root.addView(btn("🧠 فهّم وحوّل لأوامر") {
+            val r = Brain.translate(talk.text.toString())
+            script.setText(script.text.toString().trimEnd() + "\n" + r)
+            talk.setText("")
+        })
         pin = EditText(this).apply {
             hint = "الرقم السري لأمر unlock (يتخزن مشفّر)"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
