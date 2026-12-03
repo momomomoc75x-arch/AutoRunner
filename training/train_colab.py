@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 import torch
-from huggingface_hub import HfApi, notebook_login
+from huggingface_hub import HfApi, get_token
 from peft import LoraConfig, get_peft_model
 from torch.utils.data import Dataset
 from transformers import (
@@ -95,7 +95,8 @@ def main():
     if len(rows) < 20:
         raise ValueError("Training data is unexpectedly small")
 
-    notebook_login()
+    if not get_token():
+        raise SystemExit("Run the notebook's Hugging Face login cell before training.")
     api = HfApi()
     username = api.whoami()["name"]
     repo_id = f"{username}/{MODEL_REPO}"
