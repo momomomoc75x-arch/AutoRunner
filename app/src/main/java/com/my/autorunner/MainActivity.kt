@@ -15,6 +15,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.widget.*
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
@@ -59,14 +60,23 @@ class MainActivity : Activity() {
         endpoint = EditText(this).apply {
             hint = "عنوان خادم الذكاء، مثلاً https://your-space.hf.space"
             inputType = InputType.TYPE_TEXT_VARIATION_URI
-            setText(securePrefs(this@MainActivity).getString("brain_endpoint", ""))
+            setText(securePrefs(this@MainActivity).getString(
+                "brain_endpoint",
+                "https://hamo-dev-20265-autorunner-arabic-brain.hf.space"
+            ))
         }
         root.addView(endpoint)
         root.addView(btn("🎙 أمر بالصوت وتنفيذ") { startVoice(talk) })
         root.addView(btn("🧠 فهّم وحوّل لأوامر") {
-            val r = Brain.translate(talk.text.toString())
-            script.setText(script.text.toString().trimEnd() + "\n" + r)
-            talk.setText("")
+            val text = talk.text.toString().trim()
+            if (text.isEmpty()) {
+                say("اكتب الأمر أولًا")
+            } else {
+                askCloudBrain(text) { commands ->
+                    script.setText(script.text.toString().trimEnd() + "\n" + commands)
+                    talk.setText("")
+                }
+            }
         })
         pin = EditText(this).apply {
             hint = "الرقم السري لأمر unlock (يتخزن مشفّر)"
@@ -104,7 +114,7 @@ class MainActivity : Activity() {
                 val text = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 if (text.isNullOrBlank()) { say("لم يسمعني الأمر"); return }
                 target.setText(text)
-                askLocalBrain(text, target)
+                askCloudBrain(text) { applyAndRun(it) }
             }
             override fun onReadyForSpeech(p: Bundle?) = say("أنا بتكلم...")
             override fun onBeginningOfSpeech() {}
@@ -123,13 +133,20 @@ class MainActivity : Activity() {
         voice.startListening(intent)
     }
 
-    private fun askLocalBrain(userText: String, target: EditText) {
+    private fun askCloudBrain(userText: String, onSuccess: (String) -> Unit) {
         val address = endpoint.text.toString().trim().trimEnd('/')
         if (address.isEmpty()) {
-            applyAndRun(Brain.translate(userText)); return
+            say("أدخل عنوان السيرفر السحابي")
+            return
+        }
+        if (!address.startsWith("https://", ignoreCase = true)) {
+            say("عنوان السيرفر يجب أن يبدأ بـ https://")
+            return
         }
         securePrefs(this).edit().putString("brain_endpoint", address).apply()
+        say("جارٍ الاتصال بالسيرفر السحابي")
         Thread {
+            var connection: HttpURLConnection? = null
             try {
                 val system = """حوّل طلب المستخدم إلى أوامر Android فقط. الأوامر المتاحة:
 open <package>, wait <seconds>, tap <x> <y>, swipe <x1> <y1> <x2> <y2>,
@@ -142,24 +159,39 @@ lock, wake, unlock, torch on/off, vibrate <milliseconds>, toast <text>, termux <
                     .put("messages", org.json.JSONArray()
                         .put(JSONObject().put("role", "system").put("content", system))
                         .put(JSONObject().put("role", "user").put("content", userText)))
-                val connection = URL(address + "/api/chat").openConnection() as HttpURLConnection
-                connection.requestMethod = "POST"
-                connection.connectTimeout = 3000
-                connection.readTimeout = 30000
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.outputStream.use {
+                val requestConnection =
+                    URL(address + "/api/chat").openConnection() as HttpURLConnection
+                connection = requestConnection
+                requestConnection.requestMethod = "POST"
+                requestConnection.connectTimeout = 15000
+                requestConnection.readTimeout = 180000
+                requestConnection.doOutput = true
+                requestConnection.setRequestProperty("Content-Type", "application/json")
+                requestConnection.outputStream.use {
                     it.write(body.toString().toByteArray(StandardCharsets.UTF_8))
                 }
-                val result = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                val text = result.optJSONObject("message")?.optString("content")
-                    ?: Brain.translate(userText)
-                h.post { applyAndRun(text) }
-            } catch (e: Exception) {
-                h.post {
-                    say("الذكي المحلي غير متصل؛ استخدم الفهم المبسط")
-                    applyAndRun(Brain.translate(userText))
+                val responseCode = requestConnection.responseCode
+                if (responseCode !in 200..299) {
+                    throw IOException("Cloud server returned HTTP $responseCode")
                 }
+                val result = JSONObject(
+                    requestConnection.inputStream.bufferedReader().use { it.readText() }
+                )
+                val commands = result.optJSONObject("message")
+                    ?.optString("content")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw IOException("Cloud server returned no commands")
+                h.post { onSuccess(commands) }
+            } catch (e: IOException) {
+                h.post {
+                    say("تعذر الاتصال بالسيرفر السحابي؛ لم يتم تنفيذ أي أمر")
+                }
+            } catch (e: org.json.JSONException) {
+                h.post {
+                    say("استجابة السيرفر السحابي غير صالحة؛ لم يتم تنفيذ أي أمر")
+                }
+            } finally {
+                connection?.disconnect()
             }
         }.start()
     }

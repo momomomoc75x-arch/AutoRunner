@@ -1,16 +1,16 @@
-import os
 import re
 import threading
 
+import gradio as gr
+import spaces
 import torch
+import uvicorn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 
-MODEL_ID = os.environ.get(
-    "MODEL_ID", "Hamo-dev-20265/autorunner-arabic-agent"
-)
+MODEL_ID = "Hamo-dev-20265/autorunner-arabic-agent"
 SYSTEM_PROMPT = """حوّل طلب المستخدم إلى أوامر Android قصيرة، أمر واحد في كل سطر، ومن دون شرح.
 الأوامر المسموحة: open <package>, wait <seconds>, tap <x> <y>,
 swipe <x1> <y1> <x2> <y2>, type <text>, click <visible text>, back, home,
@@ -22,25 +22,18 @@ ALLOWED = {
     "recents", "notifications", "torch", "vibrate", "toast",
 }
 
-app = FastAPI()
-model = None
-tokenizer = None
+tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+model = AutoModelForCausalLM.from_pretrained(
+    MODEL_ID, torch_dtype=torch.float16, low_cpu_mem_usage=True
+).to("cuda")
+model.eval()
 generation_lock = threading.Lock()
+app = FastAPI()
 
 
 class ChatRequest(BaseModel):
     messages: list[dict]
     stream: bool = False
-
-
-@app.on_event("startup")
-def load_model():
-    global model, tokenizer
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
-    model = AutoModelForCausalLM.from_pretrained(
-        MODEL_ID, torch_dtype=torch.float32, low_cpu_mem_usage=True
-    )
-    model.eval()
 
 
 def valid_command(line):
@@ -75,23 +68,8 @@ def valid_command(line):
     return bool(arg) and len(arg) <= 300 and "\n" not in arg
 
 
-@app.get("/health")
-def health():
-    return {"ok": model is not None}
-
-
-@app.post("/api/chat")
-def chat(request: ChatRequest):
-    if model is None or tokenizer is None:
-        raise HTTPException(status_code=503, detail="Model is still loading")
-    user_text = next(
-        (str(item.get("content", "")) for item in reversed(request.messages)
-         if item.get("role") == "user"),
-        "",
-    ).strip()
-    if not user_text or len(user_text) > 1000:
-        raise HTTPException(status_code=400, detail="Expected a short user command")
-
+@spaces.GPU(duration=30)
+def generate_commands(user_text):
     prompt = tokenizer.apply_chat_template(
         [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -100,7 +78,7 @@ def chat(request: ChatRequest):
         tokenize=False,
         add_generation_prompt=True,
     )
-    inputs = tokenizer(prompt, return_tensors="pt")
+    inputs = tokenizer(prompt, return_tensors="pt").to("cuda")
     with generation_lock, torch.inference_mode():
         output = model.generate(
             **inputs,
@@ -113,5 +91,39 @@ def chat(request: ChatRequest):
     )
     lines = [line.strip().strip("`") for line in generated.splitlines()]
     commands = [line for line in lines if valid_command(line)]
-    content = "\n".join(commands) if commands else "# مش فاهم الطلب"
+    return "\n".join(commands) if commands else "# مش فاهم الطلب"
+
+
+@app.post("/api/chat")
+def chat(request: ChatRequest):
+    user_text = next(
+        (
+            str(item.get("content", ""))
+            for item in reversed(request.messages)
+            if item.get("role") == "user"
+        ),
+        "",
+    ).strip()
+    if not user_text or len(user_text) > 1000:
+        raise HTTPException(status_code=400, detail="Expected a short user command")
+    content = generate_commands(user_text)
     return {"message": {"role": "assistant", "content": content}}
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+with gr.Blocks(title="AutoRunner Arabic Brain") as demo:
+    gr.Markdown("# عقل AutoRunner العربي")
+    user_input = gr.Textbox(label="الأمر", placeholder="اكتب أمرًا بالعربية")
+    result = gr.Textbox(label="أوامر Android الناتجة")
+    submit = gr.Button("تحويل")
+    submit.click(generate_commands, inputs=user_input, outputs=result, api_name="chat")
+
+demo.queue()
+app = gr.mount_gradio_app(app, demo, path="/")
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=7860)
