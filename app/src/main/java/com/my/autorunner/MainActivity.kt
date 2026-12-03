@@ -8,15 +8,26 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.RecognitionListener
 import android.text.InputType
 import android.view.Gravity
 import android.widget.*
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var script: EditText
     private lateinit var pin: EditText
     private lateinit var big: Button
     private lateinit var status: TextView
+    private lateinit var endpoint: EditText
+    private lateinit var voice: SpeechRecognizer
+    private val voiceRequest = 9901
     private val h = Handler(Looper.getMainLooper())
     private val tick = object : Runnable { override fun run() { refresh(); h.postDelayed(this, 500) } }
 
@@ -27,7 +38,11 @@ class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (Build.VERSION.SDK_INT >= 23)
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS, "com.termux.permission.RUN_COMMAND"), 1)
+            requestPermissions(arrayOf(
+                Manifest.permission.POST_NOTIFICATIONS,
+                Manifest.permission.RECORD_AUDIO,
+                "com.termux.permission.RUN_COMMAND"
+            ), 1)
         val sp = getSharedPreferences("cfg", MODE_PRIVATE)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -43,6 +58,13 @@ class MainActivity : Activity() {
         root.addView(script, LinearLayout.LayoutParams(-1, 0, 1f))
         val talk = EditText(this).apply { hint = "قول اللي عايزه بالعربي، مثلاً: افتح واتساب ثم استنى 3 ثواني" }
         root.addView(talk)
+        endpoint = EditText(this).apply {
+            hint = "عنوان Ollama، مثلاً http://192.168.1.10:11434"
+            inputType = InputType.TYPE_TEXT_VARIATION_URI
+            setText(securePrefs(this@MainActivity).getString("ollama", ""))
+        }
+        root.addView(endpoint)
+        root.addView(btn("🎙 أمر بالصوت وتنفيذ") { startVoice(talk) })
         root.addView(btn("🧠 فهّم وحوّل لأوامر") {
             val r = Brain.translate(talk.text.toString())
             script.setText(script.text.toString().trimEnd() + "\n" + r)
@@ -72,6 +94,91 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(row)
         setContentView(root)
+    }
+
+    private fun startVoice(target: EditText) {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            say("التعرف الصوتي غير متاح على هذا الجهاز"); return
+        }
+        voice = SpeechRecognizer.createSpeechRecognizer(this)
+        voice.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(results: Bundle) {
+                val text = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (text.isNullOrBlank()) { say("لم يسمعني الأمر"); return }
+                target.setText(text)
+                askLocalBrain(text, target)
+            }
+            override fun onReadyForSpeech(p: Bundle?) = say("أنا بتكلم...")
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(p: Float) {}
+            override fun onBufferReceived(p: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) { say("تعذر فهم الصوت، جرّب مرة ثانية") }
+            override fun onPartialResults(p: Bundle?) {}
+            override fun onEvent(p1: Int, p2: Bundle?) {}
+        })
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        }
+        voice.startListening(intent)
+    }
+
+    private fun askLocalBrain(userText: String, target: EditText) {
+        val address = endpoint.text.toString().trim().trimEnd('/')
+        if (address.isEmpty()) {
+            applyAndRun(Brain.translate(userText)); return
+        }
+        securePrefs(this).edit().putString("ollama", address).apply()
+        Thread {
+            try {
+                val system = """حوّل طلب المستخدم إلى أوامر Android فقط. الأوامر المتاحة:
+open <package>, wait <seconds>, tap <x> <y>, swipe <x1> <y1> <x2> <y2>,
+type <text>, click <visible text>, back, home, recents, notifications,
+lock, wake, unlock, torch on/off, vibrate <milliseconds>, toast <text>, termux <command>.
+اكتب أمرًا في كل سطر، بلا شرح ولا تنسيق."""
+                val body = JSONObject()
+                    .put("model", "executor")
+                    .put("stream", false)
+                    .put("messages", org.json.JSONArray()
+                        .put(JSONObject().put("role", "system").put("content", system))
+                        .put(JSONObject().put("role", "user").put("content", userText)))
+                val connection = URL(address + "/api/chat").openConnection() as HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 3000
+                connection.readTimeout = 30000
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.outputStream.use {
+                    it.write(body.toString().toByteArray(StandardCharsets.UTF_8))
+                }
+                val result = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                val text = result.optJSONObject("message")?.optString("content")
+                    ?: Brain.translate(userText)
+                h.post { applyAndRun(text) }
+            } catch (e: Exception) {
+                h.post {
+                    say("الذكي المحلي غير متصل؛ استخدم الفهم المبسط")
+                    applyAndRun(Brain.translate(userText))
+                }
+            }
+        }.start()
+    }
+
+    private fun applyAndRun(commandText: String) {
+        val clean = commandText.lines()
+            .map { it.trim().trim('`') }
+            .filter { it.isNotEmpty() && !it.startsWith("```") }
+            .joinToString("\n")
+        script.setText(clean)
+        save()
+        if (AutoService.instance == null) {
+            say("فعّل خدمة الوصول أولًا")
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); return
+        }
+        startForegroundService(Intent(this, RunnerService::class.java))
+        moveTaskToBack(true)
     }
 
     private fun save() {
