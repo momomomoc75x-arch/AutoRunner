@@ -2,6 +2,9 @@ package com.my.autorunner
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -14,18 +17,15 @@ import android.speech.RecognitionListener
 import android.text.InputType
 import android.view.Gravity
 import android.widget.*
-import org.json.JSONObject
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.charset.StandardCharsets
 
 class MainActivity : Activity() {
     private lateinit var script: EditText
+    private lateinit var taskInput: EditText
+    private lateinit var chatResponse: EditText
+    private lateinit var termuxOutput: EditText
     private lateinit var pin: EditText
     private lateinit var big: Button
     private lateinit var status: TextView
-    private lateinit var endpoint: EditText
     private lateinit var voice: SpeechRecognizer
     private val h = Handler(Looper.getMainLooper())
     private val tick = object : Runnable { override fun run() { refresh(); h.postDelayed(this, 500) } }
@@ -33,6 +33,13 @@ class MainActivity : Activity() {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; setOnClickListener { f() } }
     private fun say(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
+    private fun editor(hintText: String, height: Int) = EditText(this).apply {
+        hint = hintText
+        gravity = Gravity.TOP
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        minHeight = dp(height)
+    }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -47,37 +54,32 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(16))
         }
-        script = EditText(this).apply {
-            hint = "اكتب الأوامر هنا، كل أمر في سطر"
-            gravity = Gravity.TOP
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        taskInput = editor("اكتب التطبيق أو المهمة التي تريد تنفيذها من Termux", 90)
+        root.addView(taskInput, LinearLayout.LayoutParams(-1, dp(90)))
+        root.addView(btn("🎙 إملاء الطلب") { startVoice(taskInput) })
+        root.addView(btn("💬 اسأل ChatGPT عن خطوات Termux") {
+            val task = taskInput.text.toString().trim()
+            if (task.isEmpty()) say("اكتب طلبك أولًا")
+            else shareWithChatGPT(buildTaskPrompt(task))
+        })
+
+        chatResponse = editor("الصق هنا رد ChatGPT والأمر المقترح", 130)
+        root.addView(chatResponse, LinearLayout.LayoutParams(-1, dp(130)))
+        root.addView(btn("📋 انسخ الأوامر وافتح Termux") { copyResponseAndOpenTermux() })
+
+        termuxOutput = editor("بعد تنفيذ الأمر يدويًا، الصق نتيجة Termux هنا", 100)
+        root.addView(termuxOutput, LinearLayout.LayoutParams(-1, dp(100)))
+        root.addView(btn("↩ أرسل نتيجة Termux إلى ChatGPT") { shareTermuxResult() })
+
+        root.addView(TextView(this).apply {
+            text = "راجع الأمر قبل تشغيله. احذف أي كلمات مرور أو مفاتيح من نتيجة Termux قبل مشاركتها."
+            setPadding(0, dp(8), 0, dp(8))
+        })
+
+        script = editor("أوامر تحكم الهاتف، كل أمر في سطر", 120).apply {
             setText(sp.getString("script", "toast مرحبا\nvibrate 300\nwait 2\ntorch on\nwait 2\ntorch off"))
         }
-        root.addView(script, LinearLayout.LayoutParams(-1, 0, 1f))
-        val talk = EditText(this).apply { hint = "قول اللي عايزه بالعربي، مثلاً: افتح واتساب ثم استنى 3 ثواني" }
-        root.addView(talk)
-        endpoint = EditText(this).apply {
-            hint = "عنوان خادم الذكاء، مثلاً https://your-space.hf.space"
-            inputType = InputType.TYPE_TEXT_VARIATION_URI
-            setText(securePrefs(this@MainActivity).getString(
-                "brain_endpoint",
-                "https://hamo-dev-20265-autorunner-arabic-brain.hf.space"
-            ))
-        }
-        root.addView(endpoint)
-        root.addView(btn("🎙 أمر بالصوت وتنفيذ") { startVoice(talk) })
-        root.addView(btn("🧠 فهّم وحوّل لأوامر") {
-            val text = talk.text.toString().trim()
-            if (text.isEmpty()) {
-                say("اكتب الأمر أولًا")
-            } else {
-                askCloudBrain(text) { commands ->
-                    script.setText(script.text.toString().trimEnd() + "\n" + commands)
-                    talk.setText("")
-                }
-            }
-        })
+        root.addView(script, LinearLayout.LayoutParams(-1, dp(120)))
         pin = EditText(this).apply {
             hint = "الرقم السري لأمر unlock (يتخزن مشفّر)"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -101,7 +103,7 @@ class MainActivity : Activity() {
                 Uri.parse("package:$packageName")))
         }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(row)
-        setContentView(root)
+        setContentView(ScrollView(this).apply { addView(root) })
     }
 
     private fun startVoice(target: EditText) {
@@ -114,7 +116,7 @@ class MainActivity : Activity() {
                 val text = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 if (text.isNullOrBlank()) { say("لم يسمعني الأمر"); return }
                 target.setText(text)
-                askCloudBrain(text) { applyAndRun(it) }
+                say("راجع الطلب ثم اضغط «اسأل ChatGPT»")
             }
             override fun onReadyForSpeech(p: Bundle?) = say("أنا بتكلم...")
             override fun onBeginningOfSpeech() {}
@@ -133,93 +135,66 @@ class MainActivity : Activity() {
         voice.startListening(intent)
     }
 
-    private fun askCloudBrain(userText: String, onSuccess: (String) -> Unit) {
-        val address = endpoint.text.toString().trim().trimEnd('/')
-        if (address.isEmpty()) {
-            say("أدخل عنوان السيرفر السحابي")
-            return
+    private fun buildTaskPrompt(task: String) = """
+        أريد تنفيذ هذه المهمة باستخدام Termux على Android:
+        $task
+
+        اشرح لي خطوة بخطوة. أعطني أمرًا واحدًا فقط في كل مرة، واشرح باختصار ماذا يفعل
+        قبل أن أشغله، وضع الأمر وحده داخل كتلة كود bash. انتظر مني نتيجة Termux قبل إعطاء
+        الأمر التالي. لا تطلب مني إرسال كلمات مرور أو مفاتيح سرية، ولا تعطِ أوامر حذف
+        أو تغييرات خطرة من غير تحذير واضح.
+    """.trimIndent()
+
+    private fun shareWithChatGPT(text: String) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
         }
-        if (!address.startsWith("https://", ignoreCase = true)) {
-            say("عنوان السيرفر يجب أن يبدأ بـ https://")
-            return
+        try {
+            startActivity(Intent.createChooser(send, "اختر ChatGPT"))
+        } catch (e: ActivityNotFoundException) {
+            say("لم أجد تطبيقًا لمشاركة النص")
         }
-        securePrefs(this).edit().putString("brain_endpoint", address).apply()
-        say("جارٍ الاتصال بالسيرفر السحابي")
-        Thread {
-            var connection: HttpURLConnection? = null
-            try {
-                val system = """حوّل طلب المستخدم إلى أوامر Android فقط. الأوامر المتاحة:
-open <package>, wait <seconds>, tap <x> <y>, swipe <x1> <y1> <x2> <y2>,
-type <text>, click <visible text>, back, home, recents, notifications,
-lock, wake, unlock, torch on/off, vibrate <milliseconds>, toast <text>, termux <command>.
-اكتب أمرًا في كل سطر، بلا شرح ولا تنسيق."""
-                val body = JSONObject()
-                    .put("model", "executor")
-                    .put("stream", false)
-                    .put("messages", org.json.JSONArray()
-                        .put(JSONObject().put("role", "system").put("content", system))
-                        .put(JSONObject().put("role", "user").put("content", userText)))
-                val requestConnection =
-                    URL(address + "/api/chat").openConnection() as HttpURLConnection
-                connection = requestConnection
-                requestConnection.requestMethod = "POST"
-                requestConnection.connectTimeout = 15000
-                requestConnection.readTimeout = 180000
-                requestConnection.doOutput = true
-                requestConnection.setRequestProperty("Content-Type", "application/json")
-                requestConnection.outputStream.use {
-                    it.write(body.toString().toByteArray(StandardCharsets.UTF_8))
-                }
-                val responseCode = requestConnection.responseCode
-                if (responseCode !in 200..299) {
-                    throw IOException("Cloud server returned HTTP $responseCode")
-                }
-                val result = JSONObject(
-                    requestConnection.inputStream.bufferedReader().use { it.readText() }
-                )
-                val commands = result.optJSONObject("message")
-                    ?.optString("content")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: throw IOException("Cloud server returned no commands")
-                h.post { onSuccess(commands) }
-            } catch (e: IOException) {
-                h.post {
-                    say("تعذر الاتصال بالسيرفر السحابي؛ لم يتم تنفيذ أي أمر")
-                }
-            } catch (e: org.json.JSONException) {
-                h.post {
-                    say("استجابة السيرفر السحابي غير صالحة؛ لم يتم تنفيذ أي أمر")
-                }
-            } finally {
-                connection?.disconnect()
-            }
-        }.start()
     }
 
-    private fun applyAndRun(commandText: String) {
-        val lines = commandText.lines()
-            .map { it.trim().trim('`') }
-            .filter { it.isNotEmpty() && !it.startsWith("```") }
-        val notice = lines.firstOrNull { it.startsWith("#") }
-        if (notice != null && lines.all { it.startsWith("#") }) {
-            say(notice.removePrefix("#").trim())
+    private fun copyResponseAndOpenTermux() {
+        val response = chatResponse.text.toString().trim()
+        if (response.isEmpty()) {
+            say("الصق رد ChatGPT أولًا")
             return
         }
-        val clean = lines
-            .filterNot { it.startsWith("#") }
-            .joinToString("\n")
-        if (clean.isBlank()) {
-            say("لم أفهم الأمر؛ لم يتم تنفيذ أي شيء")
+        val command = Regex("```(?:bash|sh|shell)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+            .find(response)
+            ?.groupValues
+            ?.get(1)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: response
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("أمر Termux", command))
+        val termux = packageManager.getLaunchIntentForPackage("com.termux")
+        if (termux == null) {
+            say("تم نسخ الرد؛ ثبّت Termux ثم الصقه وشغّل ما راجعته فقط")
+        } else {
+            say("تم النسخ؛ راجع الأوامر قبل تشغيلها في Termux")
+            startActivity(termux)
+        }
+    }
+
+    private fun shareTermuxResult() {
+        val task = taskInput.text.toString().trim()
+        val response = chatResponse.text.toString().trim()
+        val output = termuxOutput.text.toString().trim()
+        if (output.isEmpty()) {
+            say("الصق نتيجة Termux أولًا")
             return
         }
-        script.setText(clean)
-        save()
-        if (AutoService.instance == null) {
-            say("فعّل خدمة الوصول أولًا")
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); return
+        val message = buildString {
+            if (task.isNotEmpty()) append("المهمة: $task\n\n")
+            if (response.isNotEmpty()) append("الخطوة/رد ChatGPT السابق:\n$response\n\n")
+            append("نتيجة Termux:\n$output")
         }
-        startForegroundService(Intent(this, RunnerService::class.java))
-        moveTaskToBack(true)
+        shareWithChatGPT(message)
     }
 
     private fun save() {
