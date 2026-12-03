@@ -18,7 +18,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.Locale
 
 class MainActivity : Activity() {
     private lateinit var script: EditText
@@ -27,7 +26,6 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var endpoint: EditText
     private lateinit var voice: SpeechRecognizer
-    private val voiceRequest = 9901
     private val h = Handler(Looper.getMainLooper())
     private val tick = object : Runnable { override fun run() { refresh(); h.postDelayed(this, 500) } }
 
@@ -59,9 +57,9 @@ class MainActivity : Activity() {
         val talk = EditText(this).apply { hint = "قول اللي عايزه بالعربي، مثلاً: افتح واتساب ثم استنى 3 ثواني" }
         root.addView(talk)
         endpoint = EditText(this).apply {
-            hint = "عنوان Ollama، مثلاً http://192.168.1.10:11434"
+            hint = "عنوان خادم الذكاء، مثلاً https://your-space.hf.space"
             inputType = InputType.TYPE_TEXT_VARIATION_URI
-            setText(securePrefs(this@MainActivity).getString("ollama", ""))
+            setText(securePrefs(this@MainActivity).getString("brain_endpoint", ""))
         }
         root.addView(endpoint)
         root.addView(btn("🎙 أمر بالصوت وتنفيذ") { startVoice(talk) })
@@ -130,7 +128,7 @@ class MainActivity : Activity() {
         if (address.isEmpty()) {
             applyAndRun(Brain.translate(userText)); return
         }
-        securePrefs(this).edit().putString("ollama", address).apply()
+        securePrefs(this).edit().putString("brain_endpoint", address).apply()
         Thread {
             try {
                 val system = """حوّل طلب المستخدم إلى أوامر Android فقط. الأوامر المتاحة:
@@ -167,10 +165,21 @@ lock, wake, unlock, torch on/off, vibrate <milliseconds>, toast <text>, termux <
     }
 
     private fun applyAndRun(commandText: String) {
-        val clean = commandText.lines()
+        val lines = commandText.lines()
             .map { it.trim().trim('`') }
             .filter { it.isNotEmpty() && !it.startsWith("```") }
+        val notice = lines.firstOrNull { it.startsWith("#") }
+        if (notice != null && lines.all { it.startsWith("#") }) {
+            say(notice.removePrefix("#").trim())
+            return
+        }
+        val clean = lines
+            .filterNot { it.startsWith("#") }
             .joinToString("\n")
+        if (clean.isBlank()) {
+            say("لم أفهم الأمر؛ لم يتم تنفيذ أي شيء")
+            return
+        }
         script.setText(clean)
         save()
         if (AutoService.instance == null) {
@@ -216,4 +225,8 @@ lock, wake, unlock, torch on/off, vibrate <milliseconds>, toast <text>, termux <
 
     override fun onResume() { super.onResume(); h.post(tick) }
     override fun onPause() { super.onPause(); h.removeCallbacks(tick) }
+    override fun onDestroy() {
+        if (::voice.isInitialized) voice.destroy()
+        super.onDestroy()
+    }
 }

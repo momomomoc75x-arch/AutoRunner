@@ -1,0 +1,51 @@
+{"instruction":"افتح واتساب","output":"open com.whatsapp"}
+{"instruction":"روح على الواتساب","output":"open com.whatsapp"}
+{"instruction":"شغل واتس اب واستنى 3 ثواني","output":"open com.whatsapp\nwait 3"}
+{"instruction":"افتح يوتيوب","output":"open com.google.android.youtube"}
+{"instruction":"شغل اليوتيوب واستنى خمس ثواني","output":"open com.google.android.youtube\nwait 5"}
+{"instruction":"افتح كروم","output":"open com.android.chrome"}
+{"instruction":"روح للمتصفح كروم","output":"open com.android.chrome"}
+{"instruction":"افتح تيليجرام واستنى ثانيتين","output":"open org.telegram.messenger\nwait 2"}
+{"instruction":"افتح الإعدادات","output":"open com.android.settings"}
+{"instruction":"افتح اعدادات الموبايل","output":"open com.android.settings"}
+{"instruction":"افتح جيميل","output":"open com.google.android.gm"}
+{"instruction":"افتح الخرائط","output":"open com.google.android.apps.maps"}
+{"instruction":"افتح فيسبوك","output":"open com.facebook.katana"}
+{"instruction":"افتح انستجرام","output":"open com.instagram.android"}
+{"instruction":"افتح تيك توك","output":"open com.zhiliaoapp.musically"}
+{"instruction":"افتح متجر التطبيقات","output":"open com.android.vending"}
+{"instruction":"ارجع خطوة","output":"back"}
+{"instruction":"ارجع للخلف","output":"back"}
+{"instruction":"روح للشاشة الرئيسية","output":"home"}
+{"instruction":"ارجع للرئيسية","output":"home"}
+{"instruction":"اعرض التطبيقات المفتوحة","output":"recents"}
+{"instruction":"افتح قائمة التطبيقات الأخيرة","output":"recents"}
+{"instruction":"افتح الإشعارات","output":"notifications"}
+{"instruction":"وريني الإشعارات","output":"notifications"}
+{"instruction":"استنى 4 ثواني","output":"wait 4"}
+{"instruction":"انتظر عشر ثواني","output":"wait 10"}
+{"instruction":"اضغط على 540 1200","output":"tap 540 1200"}
+{"instruction":"دوس على الإحداثيات 300 700","output":"tap 300 700"}
+{"instruction":"اسحب من 500 1500 لحد 500 500","output":"swipe 500 1500 500 500"}
+{"instruction":"اسحب من 200 800 إلى 700 800","output":"swipe 200 800 700 800"}
+{"instruction":"اكتب مرحبا","output":"type مرحبا"}
+{"instruction":"اكتب صباح الخير","output":"type صباح الخير"}
+{"instruction":"اكتب النص أنا وصلت","output":"type أنا وصلت"}
+{"instruction":"اضغط على بحث","output":"click بحث"}
+{"instruction":"دوس على تسجيل الدخول","output":"click تسجيل الدخول"}
+{"instruction":"اضغط على موافق","output":"click موافق"}
+{"instruction":"شغل الكشاف","output":"torch on"}
+{"instruction":"نور الفلاش","output":"torch on"}
+{"instruction":"اطفي الكشاف","output":"torch off"}
+{"instruction":"اقفل الفلاش","output":"torch off"}
+{"instruction":"خلي الموبايل يهتز نص ثانية","output":"vibrate 500"}
+{"instruction":"اهتز لمدة ثانية","output":"vibrate 1000"}
+{"instruction":"اعرض رسالة تم","output":"toast تم"}
+{"instruction":"افتح واتساب ثم ارجع للرئيسية","output":"open com.whatsapp\nhome"}
+{"instruction":"افتح الإعدادات وبعدها ارجع","output":"open com.android.settings\nback"}
+{"instruction":"شغل كروم وانتظر 3 ثواني وبعدين ارجع","output":"open com.android.chrome\nwait 3\nback"}
+{"instruction":"افتح يوتيوب وروح للرئيسية","output":"open com.google.android.youtube\nhome"}
+{"instruction":"افتح تليجرام ثم استنى 5 ثواني","output":"open org.telegram.messenger\nwait 5"}
+{"instruction":"شغل الكشاف وبعدها اطفيه","output":"torch on\nwait 2\ntorch off"}
+{"instruction":"اطلع من التطبيق الحالي","output":"home"}
+{"instruction":"افتح قائمة الإشعارات ثم ارجع","output":"notifications\nback"}
